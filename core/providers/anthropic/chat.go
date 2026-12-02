@@ -1123,7 +1123,10 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 
 			// Convert tool calls
 			if msg.ChatAssistantMessage != nil && msg.ChatAssistantMessage.ToolCalls != nil {
-				for _, toolCall := range msg.ChatAssistantMessage.ToolCalls {
+				// Tool-search server_tool_use + result pairs come first, as Anthropic produced them.
+				searchBlocks, clientToolCalls := toolSearchReplayBlocks(msg.ChatAssistantMessage)
+				content = append(content, searchBlocks...)
+				for _, toolCall := range clientToolCalls {
 					toolUse := AnthropicContentBlock{
 						Type:         AnthropicContentBlockTypeToolUse,
 						ID:           providerUtils.SanitizeAnthropicToolUseIDPtr(toolCall.ID),
@@ -1267,6 +1270,9 @@ func (response *AnthropicMessageResponse) ToBifrostChatResponse(ctx *schemas.Bif
 	var annotations []schemas.ChatAssistantMessageAnnotation
 	seenAnnotations := make(map[anthropicAnnotationKey]struct{})
 	textOffset := 0
+	// Tool search blocks ride in provider_specific_fields, see chat_toolsearch.go.
+	var searchCalls []toolSearchServerCall
+	var searchResults []json.RawMessage
 
 	// Process content and tool calls
 	if response.Content != nil {
@@ -1326,6 +1332,20 @@ func (response *AnthropicMessageResponse) ToBifrostChatResponse(ctx *schemas.Bif
 						ID:       c.ID,
 						Function: function,
 					})
+				}
+			case AnthropicContentBlockTypeServerToolUse:
+				if c.ID != nil && isToolSearchServerToolName(c.Name) {
+					args := "{}"
+					if len(c.Input) > 0 {
+						if b, err := providerUtils.MarshalSorted(c.Input); err == nil {
+							args = string(b)
+						}
+					}
+					searchCalls = append(searchCalls, newToolSearchServerCall(*c.ID, c.Name, args))
+				}
+			case AnthropicContentBlockTypeToolSearchToolResult:
+				if raw, ok := marshalToolSearchResult(c); ok {
+					searchResults = append(searchResults, raw)
 				}
 			case AnthropicContentBlockTypeThinking:
 				reasoningDetails = append(reasoningDetails, schemas.ChatReasoningDetails{
@@ -1416,6 +1436,13 @@ func (response *AnthropicMessageResponse) ToBifrostChatResponse(ctx *schemas.Bif
 			assistantMessage = &schemas.ChatAssistantMessage{}
 		}
 		assistantMessage.Annotations = annotations
+	}
+
+	if fields := marshalToolSearchProviderFields(searchCalls, searchResults); fields != nil {
+		if assistantMessage == nil {
+			assistantMessage = &schemas.ChatAssistantMessage{}
+		}
+		assistantMessage.ProviderSpecificFields = fields
 	}
 
 	// Create message
@@ -1716,6 +1743,20 @@ type AnthropicStreamState struct {
 	// content_block_start and citations_delta events) until content_block_stop,
 	// when the block's end offset is known.
 	pendingCitations map[int][]AnthropicTextCitation
+	// toolSearchOpen holds in-flight tool-search server_tool_use blocks by content_block
+	// index; finished ones move to toolSearchCalls. Both lists and toolSearchResults are
+	// re-sent whole on every provider_specific_fields emission (clients keep the last one).
+	toolSearchOpen    map[int]*openToolSearchCall
+	toolSearchCalls   []toolSearchServerCall
+	toolSearchResults []json.RawMessage
+}
+
+// openToolSearchCall accumulates one streamed tool-search server_tool_use.
+type openToolSearchCall struct {
+	id           string
+	name         *string
+	input        strings.Builder
+	inputFromTop bool // input came from content_block_start; a later delta stream replaces it
 }
 
 // NewAnthropicStreamState returns an initialised stream state for one streaming response.
@@ -1741,6 +1782,23 @@ func (state *AnthropicStreamState) reasoningDetailIndex(blockIndex int) int {
 	return idx
 }
 
+// toolSearchChunk is a delta carrying the cumulative tool-search provider_specific_fields.
+func (state *AnthropicStreamState) toolSearchChunk() *schemas.BifrostChatResponse {
+	fields := marshalToolSearchProviderFields(state.toolSearchCalls, state.toolSearchResults)
+	if fields == nil {
+		return nil
+	}
+	return &schemas.BifrostChatResponse{
+		Object: "chat.completion.chunk",
+		Choices: []schemas.BifrostResponseChoice{{
+			Index: 0,
+			ChatStreamResponseChoice: &schemas.ChatStreamResponseChoice{
+				Delta: &schemas.ChatStreamResponseChoiceDelta{ProviderSpecificFields: fields},
+			},
+		}},
+	}
+}
+
 // ToBifrostChatCompletionStream converts an Anthropic stream event to a Bifrost Chat Completion Stream response
 func (chunk *AnthropicStreamEvent) ToBifrostChatCompletionStream(ctx *schemas.BifrostContext, structuredOutputToolName string, state *AnthropicStreamState) (*schemas.BifrostChatResponse, *schemas.BifrostError, bool) {
 	if state == nil {
@@ -1757,6 +1815,9 @@ func (chunk *AnthropicStreamEvent) ToBifrostChatCompletionStream(ctx *schemas.Bi
 	}
 	if state.pendingCitations == nil {
 		state.pendingCitations = make(map[int][]AnthropicTextCitation)
+	}
+	if state.toolSearchOpen == nil {
+		state.toolSearchOpen = make(map[int]*openToolSearchCall)
 	}
 
 	switch chunk.Type {
@@ -1828,6 +1889,26 @@ func (chunk *AnthropicStreamEvent) ToBifrostChatCompletionStream(ctx *schemas.Bi
 				}
 
 				return streamResponse, nil, false
+
+			case AnthropicContentBlockTypeServerToolUse:
+				if chunk.ContentBlock.ID != nil && isToolSearchServerToolName(chunk.ContentBlock.Name) {
+					open := &openToolSearchCall{id: *chunk.ContentBlock.ID, name: chunk.ContentBlock.Name}
+					// The start block normally carries {}; keep any real input in case no deltas follow.
+					if in := string(chunk.ContentBlock.Input); in != "" && in != "{}" {
+						open.input.WriteString(in)
+						open.inputFromTop = true
+					}
+					state.toolSearchOpen[*chunk.Index] = open
+				}
+				return nil, nil, false
+
+			case AnthropicContentBlockTypeToolSearchToolResult:
+				raw, ok := marshalToolSearchResult(*chunk.ContentBlock)
+				if !ok {
+					return nil, nil, false
+				}
+				state.toolSearchResults = append(state.toolSearchResults, raw)
+				return state.toolSearchChunk(), nil, false
 
 			case AnthropicContentBlockTypeText:
 				// Remember where this block starts in the content string so its
@@ -1909,6 +1990,16 @@ func (chunk *AnthropicStreamEvent) ToBifrostChatCompletionStream(ctx *schemas.Bi
 					// with no input fields (struct{} schemas) get a single "{}"
 					// flushed on content_block_stop (see below).
 					if *chunk.Delta.PartialJSON == "" {
+						return nil, nil, false
+					}
+
+					if open, ok := state.toolSearchOpen[*chunk.Index]; ok {
+						// A delta stream replaces any input given on the start block.
+						if open.inputFromTop {
+							open.input.Reset()
+							open.inputFromTop = false
+						}
+						open.input.WriteString(*chunk.Delta.PartialJSON)
 						return nil, nil, false
 					}
 
@@ -2027,6 +2118,11 @@ func (chunk *AnthropicStreamEvent) ToBifrostChatCompletionStream(ctx *schemas.Bi
 		// with arguments:"" — concatenation yields "" and json.Unmarshal fails
 		// with "unexpected end of JSON input" on strict clients (genkit-go).
 		if chunk.Index != nil {
+			if open, ok := state.toolSearchOpen[*chunk.Index]; ok {
+				delete(state.toolSearchOpen, *chunk.Index)
+				state.toolSearchCalls = append(state.toolSearchCalls, newToolSearchServerCall(open.id, open.name, open.input.String()))
+				return state.toolSearchChunk(), nil, false
+			}
 			// A text block closes: emit its url_citation annotations, if any,
 			// spanning the block's bytes in the content string.
 			if blockStart, isTextBlock := state.textBlockStart[*chunk.Index]; isTextBlock {

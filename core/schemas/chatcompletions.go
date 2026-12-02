@@ -1259,7 +1259,7 @@ func (cm *ChatMessage) UnmarshalJSON(data []byte) error {
 	if assistantMsg.Refusal != nil || assistantMsg.Reasoning != nil ||
 		len(assistantMsg.ReasoningDetails) > 0 || len(assistantMsg.Annotations) > 0 ||
 		len(assistantMsg.ToolCalls) > 0 || assistantMsg.Audio != nil || len(assistantMsg.Images) > 0 ||
-		len(assistantMsg.Context) > 0 {
+		len(assistantMsg.Context) > 0 || len(assistantMsg.ProviderSpecificFields) > 0 {
 		cm.ChatAssistantMessage = &assistantMsg
 	}
 
@@ -1659,6 +1659,9 @@ type ChatAssistantMessage struct {
 	Annotations      []ChatAssistantMessageAnnotation `json:"annotations,omitempty"`
 	ToolCalls        []ChatAssistantMessageToolCall   `json:"tool_calls,omitempty"`
 	Context          json.RawMessage                  `json:"context,omitempty"` // Azure On Your Data citations and intent, passed through untouched
+	// ProviderSpecificFields carries provider data with no OpenAI-chat home (LiteLLM-compatible
+	// shape). Anthropic tool search puts server_tool_calls and tool_results here.
+	ProviderSpecificFields json.RawMessage `json:"provider_specific_fields,omitempty"`
 }
 
 // MarshalJSON emits reasoning under both spellings the ecosystem uses.
@@ -1724,6 +1727,9 @@ func (cm *ChatAssistantMessage) UnmarshalJSON(data []byte) error {
 	// The raw context may alias the decoder's input buffer, which a provider can reuse.
 	if len(cm.Context) > 0 {
 		cm.Context = bytes.Clone(cm.Context)
+	}
+	if len(cm.ProviderSpecificFields) > 0 {
+		cm.ProviderSpecificFields = bytes.Clone(cm.ProviderSpecificFields)
 	}
 
 	// Map xAI's reasoning_content to Bifrost's Reasoning field
@@ -1938,6 +1944,8 @@ type ChatStreamResponseChoiceDelta struct {
 	ToolCalls        []ChatAssistantMessageToolCall   `json:"tool_calls,omitempty"`    // If tool calls used (supports incremental updates)
 	ExtraContent     json.RawMessage                  `json:"extra_content,omitempty"` // Provider-specific metadata (e.g. Gemini thought markers, thought_signature)
 	Context          json.RawMessage                  `json:"context,omitempty"`       // Azure On Your Data citations and intent, passed through untouched
+	// ProviderSpecificFields: cumulative provider data, see ChatAssistantMessage.ProviderSpecificFields.
+	ProviderSpecificFields json.RawMessage `json:"provider_specific_fields,omitempty"`
 }
 
 // MarshalJSON emits reasoning under both spellings, matching
@@ -1984,6 +1992,9 @@ func (d *ChatStreamResponseChoiceDelta) UnmarshalJSON(data []byte) error {
 	// Stream frames come out of a reused scanner buffer, so the raw context is copied.
 	if len(d.Context) > 0 {
 		d.Context = bytes.Clone(d.Context)
+	}
+	if len(d.ProviderSpecificFields) > 0 {
+		d.ProviderSpecificFields = bytes.Clone(d.ProviderSpecificFields)
 	}
 
 	// Map xAI's reasoning_content to Bifrost's Reasoning field
