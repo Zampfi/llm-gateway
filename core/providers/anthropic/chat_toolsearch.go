@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/bytedance/sonic"
@@ -133,4 +134,24 @@ func toolSearchReplayBlocks(msg *schemas.ChatAssistantMessage) (pairs []Anthropi
 		}, result)
 	}
 	return pairs, regular
+}
+
+// withToolSearchTool adds Anthropic's tool-search server tool when a tool is deferred and the
+// caller declared no search tool: deferred tools alone are a 400. Bedrock gets the regex
+// variant, the others BM25. Models without tool search keep the list; defer_loading is
+// stripped later by the feature gate.
+func withToolSearchTool(ctx *schemas.BifrostContext, tools []AnthropicTool, provider schemas.ModelProvider, model string) []AnthropicTool {
+	deferred := slices.ContainsFunc(tools, func(t AnthropicTool) bool { return t.DeferLoading != nil && *t.DeferLoading })
+	declared := slices.ContainsFunc(tools, func(t AnthropicTool) bool {
+		return t.Type != nil && strings.HasPrefix(string(*t.Type), toolSearchServerToolPrefix)
+	})
+	base := schemas.ResolveBaseProvider(ctx, provider)
+	if !deferred || declared || !SupportsToolSearch(base, model) {
+		return tools
+	}
+	searchType, searchName := AnthropicToolTypeToolSearchBM2520251119, AnthropicToolNameToolSearchBM25
+	if base == schemas.Bedrock {
+		searchType, searchName = AnthropicToolTypeToolSearchRegex20251119, AnthropicToolNameToolSearchRegex
+	}
+	return append(tools, AnthropicTool{Type: schemas.Ptr(searchType), Name: string(searchName)})
 }

@@ -693,6 +693,7 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 					tools = append(tools, converted)
 				}
 			}
+			tools = withToolSearchTool(ctx, tools, bifrostReq.Provider, bifrostReq.Model)
 			if anthropicReq.Tools == nil {
 				anthropicReq.Tools = tools
 			} else {
