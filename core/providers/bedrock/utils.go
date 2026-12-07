@@ -2213,7 +2213,12 @@ func convertMessage(ctx context.Context, model string, msg schemas.ChatMessage, 
 
 	// Add tool calls last (for assistant messages)
 	if msg.ChatAssistantMessage != nil && msg.ChatAssistantMessage.ToolCalls != nil {
-		for _, toolCall := range msg.ChatAssistantMessage.ToolCalls {
+		toolCalls := msg.ChatAssistantMessage.ToolCalls
+		if !schemas.IsAnthropicModel(model) {
+			// Anthropic server-tool calls (srvtoolu_) are Claude's own; other models cannot replay them.
+			toolCalls = providerUtils.DropServerToolCalls(toolCalls)
+		}
+		for _, toolCall := range toolCalls {
 			contentBlocks = append(contentBlocks, convertToolCallToContentBlock(ctx, toolCall))
 			if toolCall.CacheControl != nil {
 				contentBlocks = append(contentBlocks, BedrockContentBlock{

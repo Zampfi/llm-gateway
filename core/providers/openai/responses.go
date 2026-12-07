@@ -644,6 +644,12 @@ func ToOpenAIResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.B
 		return t.Type == schemas.ResponsesToolTypeComputer
 	})
 	for _, message := range bifrostReq.Input {
+		// An Anthropic server-tool call (srvtoolu_) in a Claude turn has no output here, and
+		// OpenAI rejects an unanswered function_call.
+		if message.Type != nil && *message.Type == schemas.ResponsesMessageTypeFunctionCall &&
+			message.ResponsesToolMessage != nil && utils.IsServerToolCallID(message.ResponsesToolMessage.CallID) {
+			continue
+		}
 		if !keepAdditionalTools && message.Type != nil &&
 			*message.Type == schemas.ResponsesMessageTypeAdditionalTools {
 			hoistedTools = append(hoistedTools, hoistAdditionalTools(message)...)

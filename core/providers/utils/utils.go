@@ -43,6 +43,25 @@ import (
 // "<baseID>_ts_<signature>".
 const ThoughtSignatureSeparator = "_ts_"
 
+// ServerToolCallIDPrefix starts the id of an Anthropic server-tool call (srvtoolu_..., tool
+// search). Only Anthropic replays one; any other target sees an unanswered tool call (a 400).
+const ServerToolCallIDPrefix = "srvtoolu_"
+
+// IsServerToolCallID reports whether id names an Anthropic server-tool call.
+func IsServerToolCallID(id *string) bool {
+	return id != nil && strings.HasPrefix(*id, ServerToolCallIDPrefix)
+}
+
+// DropServerToolCalls returns calls without Anthropic server-tool calls, for non-Anthropic
+// targets. It returns calls itself when there are none, and never changes the caller's slice.
+func DropServerToolCalls(calls []schemas.ChatAssistantMessageToolCall) []schemas.ChatAssistantMessageToolCall {
+	isServer := func(call schemas.ChatAssistantMessageToolCall) bool { return IsServerToolCallID(call.ID) }
+	if !slices.ContainsFunc(calls, isServer) {
+		return calls
+	}
+	return slices.DeleteFunc(slices.Clone(calls), isServer)
+}
+
 // anthropicUnsafeToolUseIDCharRegex matches any character outside Anthropic's
 // required tool_use/tool_result id charset (^[a-zA-Z0-9_-]+$).
 var anthropicUnsafeToolUseIDCharRegex = regexp.MustCompile(`[^A-Za-z0-9_-]+`)

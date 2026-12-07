@@ -2621,7 +2621,8 @@ func convertBifrostMessagesToGemini(messages []schemas.ChatMessage, allowedImage
 
 		// Handle tool calls for assistant messages
 		if message.ChatAssistantMessage != nil && message.ChatAssistantMessage.ToolCalls != nil {
-			for _, toolCall := range message.ChatAssistantMessage.ToolCalls {
+			// Anthropic server-tool calls (srvtoolu_) are Claude's own; Gemini cannot replay them.
+			for _, toolCall := range providerUtils.DropServerToolCalls(message.ChatAssistantMessage.ToolCalls) {
 				// Convert tool call to function call part
 				if toolCall.Function.Name != nil {
 					// Preserve original key ordering of tool arguments for prompt caching.

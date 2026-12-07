@@ -364,7 +364,8 @@ func ConvertBifrostMessagesToOpenAIMessages(messages []schemas.ChatMessage) []Op
 		if message.ChatAssistantMessage != nil {
 			// Strip the same embedded signature from over-long assistant tool call IDs. Clone the
 			// slice only when a strip is actually needed so the caller's input is never mutated.
-			toolCalls := message.ChatAssistantMessage.ToolCalls
+			// Anthropic server-tool calls (srvtoolu_) go too: no OpenAI-wire target can answer them.
+			toolCalls := utils.DropServerToolCalls(message.ChatAssistantMessage.ToolCalls)
 			needsStrip := false
 			for j := range toolCalls {
 				if toolCalls[j].ID != nil && len(*toolCalls[j].ID) > MaxToolCallIDLength &&
@@ -389,6 +390,11 @@ func ConvertBifrostMessagesToOpenAIMessages(messages []schemas.ChatMessage) []Op
 				Reasoning:   message.ChatAssistantMessage.Reasoning,
 				Annotations: message.ChatAssistantMessage.Annotations,
 				ToolCalls:   toolCalls,
+			}
+			// A turn that held only server-tool calls is left empty; an assistant message
+			// needs content or tool_calls.
+			if len(toolCalls) == 0 && len(message.ChatAssistantMessage.ToolCalls) > 0 && message.Content == nil {
+				openaiMessages[i].Content = &schemas.ChatMessageContent{ContentStr: schemas.Ptr("")}
 			}
 		}
 	}
