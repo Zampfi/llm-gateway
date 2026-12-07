@@ -36,7 +36,8 @@ func (ct *ChatTool) ToResponsesTool() *ResponsesTool {
 	}
 
 	rt := &ResponsesTool{
-		Type: ResponsesToolType(ct.Type),
+		Type:         ResponsesToolType(ct.Type),
+		DeferLoading: ct.DeferLoading,
 	}
 
 	// Convert function tools
