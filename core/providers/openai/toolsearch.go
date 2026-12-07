@@ -30,6 +30,7 @@ const toolSearchExecutionServer = "server"
 func (req *OpenAIResponsesRequest) provisionToolSearch(supported bool) {
 	req.keepDeferLoading = false
 	if !supported || len(req.Tools) == 0 {
+		req.Tools = withoutNamespaceDeferLoading(req.Tools)
 		req.dropTypedToolSearchCalls()
 		return
 	}
@@ -37,7 +38,7 @@ func (req *OpenAIResponsesRequest) provisionToolSearch(supported bool) {
 	searchIdx := -1
 	for i := range req.Tools {
 		tool := &req.Tools[i]
-		if tool.DeferLoading != nil && *tool.DeferLoading {
+		if tool.DeferLoading != nil && *tool.DeferLoading || namespaceHasDeferred(*tool) {
 			hasDeferred = true
 		}
 		if tool.Type == schemas.ResponsesToolTypeToolSearch && searchIdx < 0 {
@@ -248,4 +249,34 @@ func (req *OpenAIResponsesRequest) toolSearchOutputItem(callID *string, executio
 			Execution: schemas.Ptr(execution),
 		},
 	}
+}
+
+// namespaceHasDeferred reports whether a namespace tool groups a deferred function; OpenAI
+// reads defer_loading on the functions, never on the namespace.
+func namespaceHasDeferred(tool schemas.ResponsesTool) bool {
+	return tool.ResponsesToolNamespace != nil && slices.ContainsFunc(tool.ResponsesToolNamespace.Tools, func(member schemas.ResponsesTool) bool {
+		return member.DeferLoading != nil && *member.DeferLoading
+	})
+}
+
+// withoutNamespaceDeferLoading clears defer_loading on namespace members for a model
+// without tool search, where a deferred function is a 400; the marshaller clears only
+// top-level tools. Tools are copied, never changed in place.
+func withoutNamespaceDeferLoading(tools []schemas.ResponsesTool) []schemas.ResponsesTool {
+	if !slices.ContainsFunc(tools, namespaceHasDeferred) {
+		return tools
+	}
+	tools = slices.Clone(tools)
+	for i := range tools {
+		if !namespaceHasDeferred(tools[i]) {
+			continue
+		}
+		namespace := *tools[i].ResponsesToolNamespace
+		namespace.Tools = slices.Clone(namespace.Tools)
+		for j := range namespace.Tools {
+			namespace.Tools[j].DeferLoading = nil
+		}
+		tools[i].ResponsesToolNamespace = &namespace
+	}
+	return tools
 }

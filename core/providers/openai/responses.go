@@ -102,6 +102,23 @@ func resolveReservedToolNamespaces(toolProvider schemas.ModelProvider, capModel 
 	return reserved
 }
 
+// normalizeResponsesFunctionTool returns a function tool with normalized parameters and a
+// nil strict defaulted to false; other tools as they are. The function is copied.
+func normalizeResponsesFunctionTool(tool schemas.ResponsesTool) schemas.ResponsesTool {
+	if tool.Type != schemas.ResponsesToolTypeFunction || tool.ResponsesToolFunction == nil {
+		return tool
+	}
+	funcCopy := *tool.ResponsesToolFunction
+	if funcCopy.Parameters != nil {
+		funcCopy.Parameters = funcCopy.Parameters.Normalized()
+	}
+	if funcCopy.Strict == nil {
+		funcCopy.Strict = new(false)
+	}
+	tool.ResponsesToolFunction = &funcCopy
+	return tool
+}
+
 // dropReservedNamespaceTools returns a copy of tools without the namespace tools
 // the provider reserves. A dropped "web" namespace is Codex's client-side web.run
 // tool, which only executes against OpenAI's search endpoint anyway. When
@@ -1268,16 +1285,15 @@ func ToOpenAIResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.B
 	if len(req.Tools) > 0 {
 		normalizedTools := normalizeAsyncTools(req.Tools, asyncToolsSupported)
 		for i, tool := range normalizedTools {
-			if tool.Type == schemas.ResponsesToolTypeFunction &&
-				tool.ResponsesToolFunction != nil {
-				funcCopy := *tool.ResponsesToolFunction
-				if funcCopy.Parameters != nil {
-					funcCopy.Parameters = funcCopy.Parameters.Normalized()
+			normalizedTools[i] = normalizeResponsesFunctionTool(tool)
+			// A namespace member is a function tool too, with the same strict default.
+			if namespace := tool.ResponsesToolNamespace; namespace != nil {
+				namespaceCopy := *namespace
+				namespaceCopy.Tools = make([]schemas.ResponsesTool, len(namespace.Tools))
+				for j, member := range namespace.Tools {
+					namespaceCopy.Tools[j] = normalizeResponsesFunctionTool(member)
 				}
-				if funcCopy.Strict == nil {
-					funcCopy.Strict = new(false)
-				}
-				normalizedTools[i].ResponsesToolFunction = &funcCopy
+				normalizedTools[i].ResponsesToolNamespace = &namespaceCopy
 			}
 		}
 		req.Tools = normalizedTools
