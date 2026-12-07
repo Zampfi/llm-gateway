@@ -417,8 +417,9 @@ type ChatToolType string
 
 // ChatToolType values
 const (
-	ChatToolTypeFunction ChatToolType = "function"
-	ChatToolTypeCustom   ChatToolType = "custom"
+	ChatToolTypeFunction  ChatToolType = "function"
+	ChatToolTypeCustom    ChatToolType = "custom"
+	ChatToolTypeNamespace ChatToolType = "namespace" // OpenAI Responses tool group: Name, Description, Tools
 )
 
 type MCPToolAnnotations struct {
@@ -495,6 +496,11 @@ type ChatTool struct {
 	DefaultConfig *ChatMCPToolsetConfig            `json:"default_config,omitempty"`
 	Configs       map[string]*ChatMCPToolsetConfig `json:"configs,omitempty"`
 
+	// namespace (OpenAI's shape, with Name): a group of function tools. Only the Responses
+	// wire carries it; every other attempt gets the members flat (FlattenNamespaceTools).
+	Description *string    `json:"description,omitempty"`
+	Tools       []ChatTool `json:"tools,omitempty"`
+
 	// serialized caches this tool's MarshalJSON output. Set only for immutable,
 	// shared tools (MCP catalog entries precomputed once per refresh via
 	// EnsureSerialized) so logging/marshal reuse the bytes instead of re-running
@@ -546,6 +552,8 @@ func (t *ChatTool) clearServerToolVariantFields() {
 	t.MCPServerName = ""
 	t.DefaultConfig = nil
 	t.Configs = nil
+	t.Description = nil
+	t.Tools = nil
 }
 
 // MarshalJSON enforces the ChatTool union invariant: exactly one variant's
@@ -608,6 +616,29 @@ func (t *ChatTool) UnmarshalJSON(data []byte) error {
 	*t = ChatTool(temp)
 	t.normalizeShape()
 	return nil
+}
+
+// FlattenNamespaceTools returns the request with each namespace tool replaced, in place, by
+// its member tools, for an attempt whose wire has no namespace container. It returns cr
+// itself when there is none, and never changes the caller's request.
+func (cr *BifrostChatRequest) FlattenNamespaceTools() *BifrostChatRequest {
+	isNamespace := func(t ChatTool) bool { return t.Type == ChatToolTypeNamespace }
+	if cr == nil || cr.Params == nil || !slices.ContainsFunc(cr.Params.Tools, isNamespace) {
+		return cr
+	}
+	tools := make([]ChatTool, 0, len(cr.Params.Tools))
+	for _, tool := range cr.Params.Tools {
+		if isNamespace(tool) {
+			tools = append(tools, tool.Tools...)
+		} else {
+			tools = append(tools, tool)
+		}
+	}
+	params := *cr.Params
+	params.Tools = tools
+	flat := *cr
+	flat.Params = &params
+	return &flat
 }
 
 // ChatToolUserLocation is the neutral user_location for web_search tools.

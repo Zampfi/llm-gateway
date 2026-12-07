@@ -54,6 +54,16 @@ func (ct *ChatTool) ToResponsesTool() *ResponsesTool {
 		}
 	}
 
+	if ct.Type == ChatToolTypeNamespace {
+		rt.Name = &ct.Name
+		rt.Description = ct.Description
+		members := make([]ResponsesTool, len(ct.Tools))
+		for i := range ct.Tools {
+			members[i] = *ct.Tools[i].ToResponsesTool()
+		}
+		rt.ResponsesToolNamespace = &ResponsesToolNamespace{Tools: members}
+	}
+
 	// Convert custom tools
 	if ct.Type == ChatToolTypeCustom && ct.Custom != nil {
 		if ct.Custom.Format != nil {
@@ -1389,6 +1399,7 @@ func (cr *BifrostChatRequest) ToResponsesRequest() *BifrostResponsesRequest {
 				responsesTools = append(responsesTools, *responsesTool)
 			}
 			brr.Params.Tools = responsesTools
+			brr.Input = fillToolCallNamespaces(brr.Input, responsesTools)
 		}
 
 		// Convert ToolChoice using existing ChatToolChoice.ToResponsesToolChoice()
@@ -3074,4 +3085,37 @@ func (cr *BifrostChatResponse) ToBifrostTextCompletionResponse() *BifrostTextCom
 			ProviderResponseHeaders: cr.ExtraFields.ProviderResponseHeaders,
 		},
 	}
+}
+
+// fillToolCallNamespaces sets the namespace on function_call items whose function sits in
+// one of the request's namespace tools: chat history carries only the bare name, while
+// OpenAI names a namespaced function by both. input is the caller-free converted slice.
+func fillToolCallNamespaces(input []ResponsesMessage, tools []ResponsesTool) []ResponsesMessage {
+	namespaceOf := map[string]string{}
+	for _, tool := range tools {
+		if tool.ResponsesToolNamespace == nil || tool.Name == nil {
+			continue
+		}
+		for _, member := range tool.ResponsesToolNamespace.Tools {
+			if member.Name != nil {
+				namespaceOf[*member.Name] = *tool.Name
+			}
+		}
+	}
+	if len(namespaceOf) == 0 {
+		return input
+	}
+	for i := range input {
+		item := &input[i]
+		if item.Type == nil || *item.Type != ResponsesMessageTypeFunctionCall || item.ResponsesToolMessage == nil ||
+			item.ResponsesToolMessage.Name == nil || item.ResponsesToolMessage.Namespace != nil {
+			continue
+		}
+		if namespace, ok := namespaceOf[*item.ResponsesToolMessage.Name]; ok {
+			toolMessage := *item.ResponsesToolMessage
+			toolMessage.Namespace = &namespace
+			item.ResponsesToolMessage = &toolMessage
+		}
+	}
+	return input
 }
