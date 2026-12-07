@@ -9016,12 +9016,7 @@ func prepareResponsesRequest(ctx *schemas.BifrostContext, config *schemas.Provid
 	if r == nil {
 		return nil, nil
 	}
-	var supported bool
-	if capable, ok := provider.(schemas.ResponsesNamespaceToolProvider); ok {
-		supported = capable.SupportsResponsesNamespaceTools(ctx, key, r.Model)
-	} else {
-		supported = providerUtils.ResponsesNamespaceToolsSupported(ctx, schemas.ResolveBaseProvider(ctx, provider.GetProviderKey()), r.Model)
-	}
+	supported := namespaceToolsSupported(ctx, provider, key, r.Model)
 	if !supported {
 		var bifrostErr *schemas.BifrostError
 		r, bifrostErr = hoistResponsesAdditionalTools(r)
@@ -9131,7 +9126,27 @@ func toolSchemaPolicy(caps schemas.ModelCaps) providerUtils.ToolSchemaPolicy {
 
 // prepareChatRequest is the Chat Completions parallel of prepareResponsesRequest.
 func prepareChatRequest(ctx *schemas.BifrostContext, config *schemas.ProviderConfig, provider schemas.ModelProvider, r *schemas.BifrostChatRequest) *schemas.BifrostChatRequest {
-	return normalizeChatToolSchemas(ctx, provider, promptCacheChatRequest(ctx, config, provider, r))
+	// No chat wire has a namespace container.
+	return normalizeChatToolSchemas(ctx, provider, promptCacheChatRequest(ctx, config, provider, r.FlattenNamespaceTools()))
+}
+
+// namespaceToolsSupported reports whether the attempt's Responses wire takes OpenAI
+// namespace tools as they are.
+func namespaceToolsSupported(ctx *schemas.BifrostContext, provider schemas.Provider, key schemas.Key, model string) bool {
+	if capable, ok := provider.(schemas.ResponsesNamespaceToolProvider); ok {
+		return capable.SupportsResponsesNamespaceTools(ctx, key, model)
+	}
+	return providerUtils.ResponsesNamespaceToolsSupported(ctx, schemas.ResolveBaseProvider(ctx, provider.GetProviderKey()), model)
+}
+
+// chatToResponsesRequest converts a chat attempt for the Responses wire. Namespaces the
+// wire cannot carry are flattened here, under the members' own names: flattening after
+// conversion would alias them, and the chat response path never restores aliases.
+func chatToResponsesRequest(ctx *schemas.BifrostContext, provider schemas.Provider, key schemas.Key, chatRequest *schemas.BifrostChatRequest) *schemas.BifrostResponsesRequest {
+	if !namespaceToolsSupported(ctx, provider, key, chatRequest.Model) {
+		chatRequest = chatRequest.FlattenNamespaceTools()
+	}
+	return chatRequest.ToResponsesRequest()
 }
 
 // promptCacheChatRequest is the Chat Completions parallel of
@@ -9223,7 +9238,7 @@ func (bifrost *Bifrost) dispatchChat(ctx *schemas.BifrostContext, provider schem
 		return nil, bifrostError
 	}
 	if changeType, ok := ctx.Value(schemas.BifrostContextKeyChangeRequestType).(schemas.RequestType); ok && changeType == schemas.ResponsesRequest {
-		responsesRequest := chatRequest.ToResponsesRequest()
+		responsesRequest := chatToResponsesRequest(ctx, provider, key, chatRequest)
 		if responsesRequest != nil {
 			responsesRequest, bifrostError := prepareResponsesRequest(ctx, config, provider, key, responsesRequest)
 			if bifrostError != nil {
@@ -9291,7 +9306,7 @@ func (bifrost *Bifrost) dispatchChatStream(ctx *schemas.BifrostContext, provider
 		return nil, bifrostError
 	}
 	if changeType, ok := ctx.Value(schemas.BifrostContextKeyChangeRequestType).(schemas.RequestType); ok && changeType == schemas.ResponsesRequest {
-		responsesRequest := chatRequest.ToResponsesRequest()
+		responsesRequest := chatToResponsesRequest(ctx, provider, key, chatRequest)
 		if responsesRequest != nil {
 			responsesRequest, bifrostError := prepareResponsesRequest(ctx, config, provider, key, responsesRequest)
 			if bifrostError != nil {
