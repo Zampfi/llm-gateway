@@ -154,6 +154,8 @@ func ToOpenAIChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bifros
 	case schemas.OpenAI, schemas.Azure:
 		openaiReq.normalizeReasoningEffort(caps)
 		openaiReq.stripUnsupportedSamplingParams(caps)
+		// OpenAI chat has no reasoning replay; another model's reasoning text is not for it.
+		openaiReq.dropAssistantReasoning()
 		// URL-sourced documents are NOT inlined here. Chat Completions rejects file_url, so they
 		// still have to be resolved before the request goes out - but that is a network fetch that
 		// can fail, and this function has no way to report a failure. Callers invoke
@@ -400,6 +402,12 @@ func (req *OpenAIChatRequest) applyMistralCompatibility() {
 	}
 
 	// Mistral rejects unknown assistant fields with 422 extra_forbidden, reasoning_content included
+	req.dropAssistantReasoning()
+}
+
+// dropAssistantReasoning removes replayed reasoning_content from every assistant message.
+// Safe in place: ConvertBifrostMessagesToOpenAIMessages allocates a fresh assistant message.
+func (req *OpenAIChatRequest) dropAssistantReasoning() {
 	for i := range req.Messages {
 		if assistantMessage := req.Messages[i].OpenAIChatAssistantMessage; assistantMessage != nil {
 			assistantMessage.Reasoning = nil

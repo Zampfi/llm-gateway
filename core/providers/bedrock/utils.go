@@ -2190,11 +2190,17 @@ func convertMessage(ctx context.Context, model string, msg schemas.ChatMessage, 
 				if text == nil {
 					text = schemas.Ptr("")
 				}
+				// A model that does not sign its reasoning gets the text alone: a signature
+				// here is another model's (Claude's), which it cannot verify.
+				signature := reasoningSignatureForBedrock(detail.Signature)
+				if !converseRequiresSignedReasoning(model) {
+					signature = nil
+				}
 				contentBlocks = append(contentBlocks, BedrockContentBlock{
 					ReasoningContent: &BedrockReasoningContent{
 						ReasoningText: &BedrockReasoningContentText{
 							Text:      text,
-							Signature: reasoningSignatureForBedrock(detail.Signature),
+							Signature: signature,
 						},
 					},
 				})

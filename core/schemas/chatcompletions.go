@@ -1748,6 +1748,14 @@ func (cm *ChatAssistantMessage) UnmarshalJSON(data []byte) error {
 		cm.Reasoning = nil
 	}
 
+	// A caller may replay plain reasoning text only as unsigned reasoning.text details.
+	// Providers that take reasoning back (reasoning_content: DeepSeek, Groq, ...) read
+	// Reasoning, so it is derived here. Signed text is Anthropic thinking, which only
+	// Anthropic replays, from the details.
+	if cm.Reasoning == nil {
+		cm.Reasoning = unsignedReasoningText(cm.ReasoningDetails)
+	}
+
 	// If Reasoning is present and there are no reasoning_details,
 	// synthesize a text reasoning_details entry.
 	if cm.Reasoning != nil && len(cm.ReasoningDetails) == 0 {
@@ -1762,6 +1770,22 @@ func (cm *ChatAssistantMessage) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+// unsignedReasoningText joins the text of unsigned reasoning.text details, or nil when none.
+func unsignedReasoningText(details []ChatReasoningDetails) *string {
+	var parts []string
+	for _, d := range details {
+		if d.Type == BifrostReasoningDetailsTypeText && (d.Signature == nil || *d.Signature == "") &&
+			d.Text != nil && *d.Text != "" {
+			parts = append(parts, *d.Text)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	text := strings.Join(parts, "\n")
+	return &text
 }
 
 // pruneEmptyReasoningDetails drops reasoning detail entries that carry no
