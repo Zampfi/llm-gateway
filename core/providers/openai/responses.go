@@ -1222,6 +1222,20 @@ func ToOpenAIResponsesRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.B
 		}
 	}
 
+	// Reasoning is replayed statelessly (the caller resends the encrypted item each turn), so an
+	// OpenAI or Azure reasoning model is asked for it and kept out of the store, unless the
+	// caller set store or chains server-side state (previous_response_id, conversation,
+	// background), which needs the store.
+	if base := schemas.ResolveBaseProvider(ctx, bifrostReq.Provider); (base == schemas.OpenAI || base == schemas.Azure) &&
+		caps.SupportsReasoning(IsOpenAIReasoningModel(capModel)) &&
+		req.Store == nil && req.PreviousResponseID == nil && req.Conversation == nil &&
+		(req.Background == nil || !*req.Background) {
+		if !slices.Contains(req.Include, "reasoning.encrypted_content") {
+			req.Include = append(slices.Clone(req.Include), "reasoning.encrypted_content")
+		}
+		req.Store = new(false)
+	}
+
 	// Append tools hoisted out of additional_tools items. Runs after the params
 	// assignment above, which would otherwise clobber Tools, and before the
 	// normalization below so hoisted function tools get the same treatment.
