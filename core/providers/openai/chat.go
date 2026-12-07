@@ -610,6 +610,21 @@ type openRouterCacheRef struct {
 	tool, msg, block, toolCall int
 }
 
+// openRouterDefaults returns OpenRouter's body defaults: report cost (usage.include) and
+// route to the lowest-latency host, unless the request set usage or provider itself or
+// sent its own thinking block (then OpenRouter's default routing stays).
+func openRouterDefaults(extraParams map[string]interface{}) (usage, routing map[string]any) {
+	if _, ok := extraParams["usage"]; !ok {
+		usage = map[string]any{"include": true}
+	}
+	_, hasProvider := extraParams["provider"]
+	_, hasThinking := extraParams["thinking"]
+	if !hasProvider && !hasThinking {
+		routing = map[string]any{"sort": "latency"}
+	}
+	return usage, routing
+}
+
 // clampOpenRouterCacheControl drops the earliest surplus markers so at most n remain
 // (same trade-off as clampAnthropicCacheBreakpoints).
 func clampOpenRouterCacheControl(req *OpenAIChatRequest, n int) {

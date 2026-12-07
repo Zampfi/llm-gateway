@@ -705,10 +705,17 @@ func (req *OpenAIChatRequest) MarshalJSON() ([]byte, error) {
 		ReasoningEffort *string                `json:"reasoning_effort,omitempty"`
 		// Shadow the embedded "web_search_options" field to strip the Bifrost-extension filters
 		WebSearchOptions *schemas.ChatWebSearchOptions `json:"web_search_options,omitempty"`
+		// OpenRouter body defaults (openRouterDefaults); nil for every other provider. Not
+		// fields of OpenAIChatRequest, so an inbound "usage"/"provider" stays an extra param.
+		Usage           map[string]any `json:"usage,omitempty"`
+		ProviderRouting map[string]any `json:"provider,omitempty"`
 	}{
 		Alias:    (*Alias)(req),
 		Messages: processedMessages,
 		Tools:    processedTools,
+	}
+	if req.Provider == schemas.OpenRouter {
+		aux.Usage, aux.ProviderRouting = openRouterDefaults(req.ExtraParams)
 	}
 
 	// DO NOT set aux.Reasoning → it stays nil and is omitted via omitempty, and also due to double reference to the same json field.
