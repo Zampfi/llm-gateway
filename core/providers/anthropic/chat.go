@@ -1083,6 +1083,11 @@ func ToAnthropicChatRequest(ctx *schemas.BifrostContext, bifrostReq *schemas.Bif
 					// can decrypt it. Encrypted details without data (e.g. gemini
 					// thought signatures) keep the thinking-block mapping below.
 					if reasoningDetail.Type == schemas.BifrostReasoningDetailsTypeEncrypted && reasoningDetail.Data != nil && *reasoningDetail.Data != "" {
+						// An rs_ id marks OpenAI's encrypted_content (a fallback's history),
+						// which Anthropic cannot decrypt and answers with a 400.
+						if reasoningDetail.ID != nil && strings.HasPrefix(*reasoningDetail.ID, "rs_") {
+							continue
+						}
 						content = append(content, AnthropicContentBlock{
 							Type: AnthropicContentBlockTypeRedactedThinking,
 							Data: reasoningDetail.Data,
