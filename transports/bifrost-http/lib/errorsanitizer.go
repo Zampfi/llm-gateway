@@ -1,6 +1,7 @@
 package lib
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 
@@ -29,6 +30,54 @@ func SanitizeBifrostErrorForClient(err *schemas.BifrostError) *schemas.BifrostEr
 	sanitized.ExtraFields.FallbackAttempts = sanitizeFallbackAttempts(err.ExtraFields.FallbackAttempts)
 
 	return &sanitized
+}
+
+// WithClientErrorShape returns err in the one shape every native error body has:
+// {status_code, error: {type, code, message}}. It fills only what is missing: status_code
+// with the HTTP status, error.type with the top-level type or else one named for the
+// status, error.code with error.type. Upstream values are kept; err itself is not changed.
+func WithClientErrorShape(err *schemas.BifrostError) *schemas.BifrostError {
+	if err == nil {
+		return nil
+	}
+	status := err.EffectiveHTTPStatus()
+	shaped := *err
+	shaped.StatusCode = &status
+	field := schemas.ErrorField{}
+	if err.Error != nil {
+		field = *err.Error
+	}
+	if field.Type == nil || *field.Type == "" {
+		errorType := errorTypeForStatus(status)
+		if err.Type != nil && *err.Type != "" {
+			errorType = *err.Type
+		}
+		field.Type = &errorType
+	}
+	if field.Code == nil || *field.Code == "" {
+		field.Code = field.Type
+	}
+	shaped.Error = &field
+	return &shaped
+}
+
+// errorTypeForStatus names an error by its HTTP status, in OpenAI's and Anthropic's words.
+func errorTypeForStatus(status int) string {
+	switch {
+	case status == http.StatusUnauthorized:
+		return "authentication_error"
+	case status == http.StatusForbidden:
+		return "permission_error"
+	case status == http.StatusNotFound:
+		return "not_found_error"
+	case status == http.StatusRequestEntityTooLarge:
+		return "request_too_large"
+	case status == http.StatusTooManyRequests:
+		return "rate_limit_error"
+	case status >= http.StatusInternalServerError:
+		return "api_error"
+	}
+	return "invalid_request_error"
 }
 
 // sanitizeFallbackAttempts applies the same check to each fallback's message, which an exhausted

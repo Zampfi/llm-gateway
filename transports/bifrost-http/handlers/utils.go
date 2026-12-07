@@ -286,7 +286,7 @@ func SendBifrostError(ctx *fasthttp.RequestCtx, bifrostErr *schemas.BifrostError
 func sendBifrostErrorWithContext(ctx *fasthttp.RequestCtx, bifrostCtx *schemas.BifrostContext, bifrostErr *schemas.BifrostError) {
 	// Before sanitizing: the span keeps the unredacted detail core already stamps.
 	stampRootSpanError(ctx, bifrostErr)
-	bifrostErr = lib.SanitizeBifrostErrorForClient(bifrostErr)
+	bifrostErr = lib.WithClientErrorShape(lib.SanitizeBifrostErrorForClient(bifrostErr))
 	if bifrostErr == nil {
 		SendError(ctx, fasthttp.StatusInternalServerError, lib.ClientSafeInternalErrorMessage)
 		return
