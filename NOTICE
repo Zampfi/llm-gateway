@@ -1,0 +1,17 @@
+Theoros
+Zamp's LLM gateway.
+
+Theoros is a modified version of Bifrost, the open-source AI gateway by
+H3 Labs Inc. (https://github.com/maximhq/bifrost):
+
+  Bifrost
+  Copyright 2025 H3 Labs Inc.
+
+Both are distributed under the Apache License, Version 2.0 (see LICENSE).
+
+Zamp has modified files in this repository. Its changes start after upstream
+Bifrost v2.5.1 and are recorded in this repository's git history. "Bifrost" is
+the name of H3 Labs Inc.'s product; Theoros is not made or endorsed by H3 Labs Inc.
+
+Third-party components with their own license terms are listed in
+THIRD_PARTY_NOTICES.md.
