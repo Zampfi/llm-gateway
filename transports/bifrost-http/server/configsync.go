@@ -282,6 +282,9 @@ func (cs *configSync) reconcile(ctx context.Context) {
 	}
 	cs.applyMu.Lock()
 	defer cs.applyMu.Unlock()
+	if v <= cs.applied.Load() {
+		return // a reload that held the lock meanwhile already covered v
+	}
 	rctx, cancel := context.WithTimeout(ctx, 5*configSyncApplyTime)
 	defer cancel()
 	logger.Info("config sync: config_version %d is ahead of applied %d; full reload", v, cs.applied.Load())
@@ -417,7 +420,7 @@ func (s *BifrostHTTPServer) reloadAllConfig(ctx context.Context) error {
 		gov = &governance.GovernanceData{}
 	}
 	vks, err := store.GetVirtualKeys(ctx)
-	syncKind(kindVirtualKey, vks, err, func(r tables.TableVirtualKey) string { return r.ID }, slices.Collect(maps.Keys(gov.VirtualKeys)), apply, &errs)
+	syncKind(kindVirtualKey, vks, err, func(r tables.TableVirtualKey) string { return r.ID }, cachedVirtualKeyIDs(gov.VirtualKeys), apply, &errs)
 	teams, err := store.GetTeams(ctx, "")
 	syncKind(kindTeam, teams, err, func(r tables.TableTeam) string { return r.ID }, slices.Collect(maps.Keys(gov.Teams)), apply, &errs)
 	customers, err := store.GetCustomers(ctx)
@@ -442,6 +445,18 @@ func (s *BifrostHTTPServer) reloadAllConfig(ctx context.Context) error {
 		s.Config.ReplaceWebhookEndpoints(hooks)
 	}
 	return errors.Join(errs...)
+}
+
+// cachedVirtualKeyIDs lists the virtual key row IDs held in memory. The governance map is keyed by
+// each key's secret value (twice while a key rotates), so the IDs come from the values.
+func cachedVirtualKeyIDs(virtualKeys map[string]*tables.TableVirtualKey) []string {
+	ids := make(map[string]struct{}, len(virtualKeys))
+	for _, vk := range virtualKeys {
+		if vk != nil {
+			ids[vk.ID] = struct{}{}
+		}
+	}
+	return slices.Collect(maps.Keys(ids))
 }
 
 // cachedRoutingRuleIDs lists the routing rules this pod holds in memory, or none without the plugin.

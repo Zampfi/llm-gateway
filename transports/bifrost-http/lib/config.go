@@ -162,6 +162,9 @@ func GetBuiltinPluginNames() []string {
 // ApplyConnectionRecycling sets the keep-alive recycling limits on srv. Zero values leave
 // fasthttp's defaults. No Read/WriteTimeout is set, so long LLM streams are never cut.
 func (c *ServerConfig) ApplyConnectionRecycling(srv *fasthttp.Server) {
+	if c == nil {
+		return
+	}
 	srv.MaxRequestsPerConn = c.MaxRequestsPerConn
 	srv.IdleTimeout = time.Duration(c.IdleTimeoutSeconds) * time.Second
 }

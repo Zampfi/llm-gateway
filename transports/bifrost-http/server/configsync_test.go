@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+
+	"github.com/maximhq/bifrost/framework/configstore/tables"
 )
 
 type recordedCallbacks struct {
@@ -137,5 +140,18 @@ func TestSyncKindRemovesWhatTheStoreNoLongerHas(t *testing.T) {
 	got, errs = run(errors.New("list failed"))
 	if len(got) != 0 || len(errs) != 1 {
 		t.Fatalf("a failed list must change nothing: applied = %+v errs = %v", got, errs)
+	}
+}
+
+func TestCachedVirtualKeyIDsUseRowIDsNotSecretValues(t *testing.T) {
+	rotating := &tables.TableVirtualKey{ID: "vk-row-1"}
+	got := cachedVirtualKeyIDs(map[string]*tables.TableVirtualKey{
+		"sk-new": rotating,
+		"sk-old": rotating, // the previous value stays registered while the key rotates
+		"sk-two": {ID: "vk-row-2"},
+	})
+	slices.Sort(got)
+	if want := []string{"vk-row-1", "vk-row-2"}; !slices.Equal(got, want) {
+		t.Fatalf("ids = %v, want %v", got, want)
 	}
 }
