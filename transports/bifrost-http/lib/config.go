@@ -1935,6 +1935,10 @@ func loadProviders(ctx context.Context, config *Config, configData *ConfigData) 
 	}
 	// Update store and config
 	if config.ConfigStore != nil {
+		// Zamp fork: shared key names would silently overwrite each other in the store.
+		if err := checkKeyNamesUniqueAcrossProviders(providersInConfigStore); err != nil {
+			return err
+		}
 		logger.Debug("updating providers config in store")
 		if configData.isConfigJSONSourceOfTruth() && providersSectionPresent {
 			err = syncAuthoritativeProvidersInStore(ctx, config.ConfigStore, existingProvidersForPrune, providersInConfigStore)

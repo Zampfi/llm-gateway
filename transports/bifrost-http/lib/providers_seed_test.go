@@ -59,3 +59,25 @@ func TestLoadConfig_ProvidersSeedOnly(t *testing.T) {
 		require.True(t, nc == nil || nc.BaseURL != "https://changed.example", "%s: file settings ignored", name)
 	}
 }
+
+// Zamp fork: the store matches keys by name across all providers, so two providers whose keys
+// share a name collapse into one stored key and the others' keys are lost without an error.
+// Boot must refuse such a config instead.
+func TestLoadConfig_RejectsKeyNamesSharedAcrossProviders(t *testing.T) {
+	initTestLogger()
+	tempDir := createTempDir(t)
+	data := makeMinimalConfigData(tempDir)
+	data.Providers = map[string]configstore.ProviderConfig{
+		"openai":    makeProviderConfig("dev", "sk-openai"),
+		"anthropic": makeProviderConfig("dev", "sk-ant"),
+		"gemini":    makeProviderConfig("gemini-dev", "sk-gemini"),
+	}
+	createConfigFile(t, tempDir, data)
+
+	_, err := LoadConfig(context.Background(), tempDir)
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `key name "dev"`)
+	require.Contains(t, err.Error(), "anthropic")
+	require.Contains(t, err.Error(), "openai")
+}
