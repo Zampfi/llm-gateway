@@ -592,6 +592,8 @@ HTTP server settings. Every field is deploy-time only: Bifrost reads them once a
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `read_buffer_size` | integer | `65536` | Buffer size in bytes for reading HTTP request headers. Requests whose headers do not fit are rejected with `431`. |
+| `max_requests_per_conn` | integer | `0` (unlimited) | Closes a keep-alive connection after this many requests. The last response carries `Connection: close` and is delivered in full; the client then reconnects and is re-balanced by the load balancer. |
+| `idle_timeout_seconds` | integer | `0` (no limit) | Closes keep-alive connections idle for this many seconds. Never interrupts a request in progress. |
 | `base_path` | string | unset (domain root) | URL path prefix Bifrost is served under behind a reverse proxy, for example `/bifrost` for `https://example.com/bifrost/`. Nested prefixes such as `/tools/llm-gw` work. The `-base-path` flag and the `BIFROST_BASE_PATH` environment variable take precedence. See [Serving under a path prefix](/deployment-guides/how-to/nginx-reverse-proxy#serving-under-a-path-prefix). |
 | `body_buffer_pool_limit_bytes` | integer | `4194304` (4 MiB) | Largest request-body buffer a keep-alive connection keeps for reuse. Larger buffers are released after each request; larger bodies are still accepted. `0` keeps every buffer. Also applies to outbound request buffers. |
 | `plugin_download_private_allowlist` | array of strings | unset | Hostnames, IP addresses or CIDR ranges that custom plugin (`.so`) downloads may reach even when they resolve to a private, loopback, link-local or CGNAT address. Blocked by default to prevent SSRF. Not settable through the plugin API. |

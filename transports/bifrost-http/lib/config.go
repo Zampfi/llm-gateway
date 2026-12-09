@@ -60,6 +60,7 @@ import (
 	"github.com/maximhq/bifrost/plugins/semanticcache"
 	"github.com/maximhq/bifrost/plugins/telemetry"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/responsecost"
+	"github.com/valyala/fasthttp"
 	"gorm.io/gorm"
 )
 
@@ -158,6 +159,13 @@ func GetBuiltinPluginNames() []string {
 	return slices.Clone(builtinPluginNames)
 }
 
+// ApplyConnectionRecycling sets the keep-alive recycling limits on srv. Zero values leave
+// fasthttp's defaults. No Read/WriteTimeout is set, so long LLM streams are never cut.
+func (c *ServerConfig) ApplyConnectionRecycling(srv *fasthttp.Server) {
+	srv.MaxRequestsPerConn = c.MaxRequestsPerConn
+	srv.IdleTimeout = time.Duration(c.IdleTimeoutSeconds) * time.Second
+}
+
 // IsBuiltinPlugin checks if a plugin is a built-in plugin
 func IsBuiltinPlugin(name string) bool {
 	return slices.Contains(builtinPluginNames, name)
@@ -172,6 +180,14 @@ type pluginOrderInfo struct {
 type ServerConfig struct {
 	ReadBufferSize int    `json:"read_buffer_size,omitempty"`
 	BasePath       string `json:"base_path,omitempty"` // URL path prefix behind a reverse proxy, e.g. "/bifrost"; see ResolveBasePath
+
+	// MaxRequestsPerConn closes a keep-alive connection after this many requests so
+	// clients reconnect and get re-balanced (e.g. across new pods after a scale-up).
+	// 0 (default) is unlimited. Deploy-time only.
+	MaxRequestsPerConn int `json:"max_requests_per_conn,omitempty"`
+	// IdleTimeoutSeconds closes keep-alive connections idle this long. 0 (default)
+	// falls back to fasthttp's behaviour (ReadTimeout, i.e. never). Deploy-time only.
+	IdleTimeoutSeconds int `json:"idle_timeout_seconds,omitempty"`
 
 	// BodyBufferPoolLimitBytes caps the request-body buffer a pooled keep-alive
 	// connection keeps between requests; larger buffers are released after each

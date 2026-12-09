@@ -3912,6 +3912,7 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 		// Explain an oversized body (413 naming the configured limit) instead of fasthttp's generic 400.
 		ErrorHandler: lib.RequestErrorHandler(maxRequestBodySizeMB, logger.Warn),
 	}
+	s.Config.ServerConfig.ApplyConnectionRecycling(s.Server)
 	startSkillsOrphanCleanupWorker(s.Ctx, s.Config, nil)
 	// Keep the live model catalog current after boot. Without this, a model an
 	// upstream starts serving mid-uptime stays invisible until a restart or a

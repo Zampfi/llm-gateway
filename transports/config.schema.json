@@ -18,6 +18,18 @@
           "description": "Read buffer size in bytes. This controls the size of the buffer used for reading HTTP headers.",
           "default": 65536
         },
+        "max_requests_per_conn": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Closes a keep-alive connection after this many requests (the last response carries Connection: close; in-flight requests are not cut), so clients reconnect and are re-balanced, e.g. onto new pods after a scale-up behind a per-connection load balancer. 0 (default) is unlimited. Deploy-time only.",
+          "default": 0
+        },
+        "idle_timeout_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Closes keep-alive connections that have been idle for this many seconds. 0 (default) keeps fasthttp's behaviour (no idle limit). Does not affect requests in progress. Deploy-time only.",
+          "default": 0
+        },
         "base_path": {
           "type": "string",
           "pattern": "^(/([A-Za-z0-9._~-]*[A-Za-z0-9_~-][A-Za-z0-9._~-]*|\\.{3,}))*/?$",
