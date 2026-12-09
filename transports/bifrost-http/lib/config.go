@@ -1870,8 +1870,20 @@ func loadProviders(ctx context.Context, config *Config, configData *ConfigData) 
 		logger.Debug("getting providers config from store")
 		providersInConfigStore, err = config.ConfigStore.GetProvidersConfig(ctx)
 		if err != nil {
+			if providersSeedOnly() {
+				// Zamp fork: never seed over a store that could not be read.
+				return fmt.Errorf("%s: failed to get providers config from store: %w", providersSeedOnlyEnv, err)
+			}
 			logger.Warn("failed to get providers config from store: %v", err)
 		}
+	}
+	// Zamp fork: in seed-only mode a non-empty store owns providers (see providers_seed.go).
+	if providersSeedOnly() && len(providersInConfigStore) > 0 {
+		if len(configData.Providers) > 0 {
+			logger.Info("%s: config store has %d providers, ignoring config.json providers", providersSeedOnlyEnv, len(providersInConfigStore))
+		}
+		config.Providers = providersInConfigStore
+		return nil
 	}
 	if providersInConfigStore == nil {
 		logger.Debug("no providers config found in store, processing from config file")
