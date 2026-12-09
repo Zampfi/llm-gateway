@@ -1365,7 +1365,8 @@ func TestAuthMiddleware_TempTokenEncodedTraversal(t *testing.T) {
 }
 
 // The two failure modes must stay distinguishable, and a caller that presented
-// no token must learn nothing about whether the feature is on.
+// no token must learn nothing about whether the feature is on: it gets the generic
+// authentication_error code every native 401 carries, with the feature on or off.
 func TestAuthMiddleware_TempTokenUnauthorizedCodes(t *testing.T) {
 	const token = "test-scoped-token"
 	const flowID = "flow-123"
@@ -1380,7 +1381,8 @@ func TestAuthMiddleware_TempTokenUnauthorizedCodes(t *testing.T) {
 	}{
 		{"feature disabled", false, token, TempTokenAuthDisabledCode},
 		{"token rejected", true, "unknown-token", TempTokenRejectedCode},
-		{"no token stays opaque", false, "", ""},
+		{"no token stays opaque, feature off", false, "", "authentication_error"},
+		{"no token stays opaque, feature on", true, "", "authentication_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &traversalTokenStore{row: tables.TempToken{

@@ -4390,22 +4390,27 @@ func TestNovaReasoningEffortClamped(t *testing.T) {
 }
 
 // TestReasoningSignatureEchoedOnlyWhenNonEmpty verifies that an empty reasoning
-// signature is dropped before sending to Bedrock (MiniMax emits ""), while a real
-// signature is preserved. Runs on a Nova id: on Claude an unsigned block is not
-// sent at all (#6624), which TestUnsignedReasoningReplay_Chat pins.
+// signature is dropped before sending to Bedrock (MiniMax emits ""), and that only a
+// model that signs its reasoning (Claude) gets a real signature back. Nova cannot
+// verify another model's signature, so it gets the text alone. On Claude an unsigned
+// block is not sent at all (#6624), which TestUnsignedReasoningReplay_Chat pins.
 func TestReasoningSignatureEchoedOnlyWhenNonEmpty(t *testing.T) {
+	const novaModel = "amazon.nova-pro-v1:0"
+	const claudeModel = "anthropic.claude-sonnet-4-5-20250929-v1:0"
 	cases := map[string]struct {
-		in   *string
-		want *string
+		model string
+		in    *string
+		want  *string
 	}{
-		"empty signature dropped":  {in: schemas.Ptr(""), want: nil},
-		"nil signature dropped":    {in: nil, want: nil},
-		"real signature preserved": {in: schemas.Ptr("ErUBCkYI"), want: schemas.Ptr("ErUBCkYI")},
+		"empty signature dropped":               {model: novaModel, in: schemas.Ptr(""), want: nil},
+		"nil signature dropped":                 {model: novaModel, in: nil, want: nil},
+		"signature dropped for unsigning model": {model: novaModel, in: schemas.Ptr("ErUBCkYI"), want: nil},
+		"real signature preserved for Claude":   {model: claudeModel, in: schemas.Ptr("ErUBCkYI"), want: schemas.Ptr("ErUBCkYI")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			bifrostReq := &schemas.BifrostChatRequest{
-				Model: "amazon.nova-pro-v1:0",
+				Model: tc.model,
 				Input: []schemas.ChatMessage{
 					{Role: schemas.ChatMessageRoleUser, Content: &schemas.ChatMessageContent{ContentStr: schemas.Ptr("hi")}},
 					{
@@ -7729,10 +7734,14 @@ func TestConverseAdditionalModelRequestFieldsStoreReachesParams(t *testing.T) {
 			var fields map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(wire, &fields))
 			got, present := fields["store"]
+			// With no boolean store from the caller, an OpenAI/Azure reasoning model such as
+			// gpt-5 is kept out of the store so its reasoning replays statelessly.
+			wantWireStore := tc.storeJSON
 			if tc.want == nil {
-				assert.False(t, present, "outbound body must not invent store: %s", wire)
-			} else if assert.True(t, present, "outbound body dropped store: %s", wire) {
-				assert.JSONEq(t, tc.storeJSON, string(got), "outbound store: %s", wire)
+				wantWireStore = `false`
+			}
+			if assert.True(t, present, "outbound body dropped store: %s", wire) {
+				assert.JSONEq(t, wantWireStore, string(got), "outbound store: %s", wire)
 			}
 
 			// Models without a Responses endpoint (and chat-only hosts such as groq, cerebras,

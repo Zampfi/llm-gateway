@@ -1907,7 +1907,9 @@ func TestResponsesFallbackHealsEncryptedContentRefusal(t *testing.T) {
 			// 4. The retry reached the same upstream with the ciphertext gone and the
 			// visible narrative kept -- exactly what a client that never captured
 			// encrypted reasoning would have sent.
-			if strings.Contains(bodies[1], "encrypted_content") {
+			// The request may still ask for new encrypted reasoning (include
+			// reasoning.encrypted_content); it must not send the old one back.
+			if strings.Contains(bodies[1], `"encrypted_content":`) || strings.Contains(bodies[1], direction.encryptedContent) {
 				t.Errorf("stripped retry still carries encrypted_content: %s", bodies[1])
 			}
 			if !strings.Contains(bodies[1], "planning the run") {
