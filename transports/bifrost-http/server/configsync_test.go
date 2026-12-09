@@ -64,3 +64,78 @@ func TestHandleIgnoresStaleAndOwnChanges(t *testing.T) {
 		t.Fatalf("own change should advance applied, got %d", got)
 	}
 }
+
+func TestFailedPublishIsFollowedByAFullReload(t *testing.T) {
+	logger = noopTestLogger{}
+	var sent []configChange
+	down := true
+	cs := &configSync{origin: "me"}
+	cs.send = func(_ context.Context, c configChange) (int64, error) {
+		if down {
+			return 0, errors.New("db down")
+		}
+		sent = append(sent, c)
+		return int64(len(sent)), nil
+	}
+
+	cs.publish(context.Background(), kindTeam, "t1", false)
+	cs.retryUnpublished(context.Background()) // still down: nothing sent, still owed
+	down = false
+	cs.publish(context.Background(), kindVirtualKey, "vk1", false)
+	cs.publish(context.Background(), kindVirtualKey, "vk2", false)
+	cs.retryUnpublished(context.Background()) // nothing owed any more
+
+	want := []configChange{
+		{Kind: kindFullReload, Origin: "me"},
+		{Kind: kindVirtualKey, ID: "vk2", Origin: "me"},
+	}
+	if len(sent) != len(want) || sent[0] != want[0] || sent[1] != want[1] {
+		t.Fatalf("sent = %+v, want %+v", sent, want)
+	}
+}
+
+func TestReconcileTickRetriesAnUnpublishedChange(t *testing.T) {
+	logger = noopTestLogger{}
+	var sent []configChange
+	down := true
+	cs := &configSync{origin: "me"}
+	cs.send = func(_ context.Context, c configChange) (int64, error) {
+		if down {
+			return 0, errors.New("db down")
+		}
+		sent = append(sent, c)
+		return int64(len(sent)), nil
+	}
+	cs.publish(context.Background(), kindTeam, "t1", true)
+	down = false
+	cs.retryUnpublished(context.Background())
+	if len(sent) != 1 || sent[0].Kind != kindFullReload {
+		t.Fatalf("sent = %+v, want one full reload", sent)
+	}
+}
+
+func TestSyncKindRemovesWhatTheStoreNoLongerHas(t *testing.T) {
+	type applied struct {
+		id      string
+		deleted bool
+	}
+	run := func(listErr error) ([]applied, []error) {
+		var got []applied
+		var errs []error
+		stored := []string{"a", "b"}
+		syncKind(kindVirtualKey, stored, listErr, func(id string) string { return id }, []string{"a", "b", "gone"},
+			func(_ string, id string, deleted bool) { got = append(got, applied{id, deleted}) }, &errs)
+		return got, errs
+	}
+
+	got, errs := run(nil)
+	want := []applied{{"a", false}, {"b", false}, {"gone", true}}
+	if len(errs) != 0 || len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("applied = %+v errs = %v, want %+v", got, errs, want)
+	}
+
+	got, errs = run(errors.New("list failed"))
+	if len(got) != 0 || len(errs) != 1 {
+		t.Fatalf("a failed list must change nothing: applied = %+v errs = %v", got, errs)
+	}
+}

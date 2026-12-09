@@ -10366,6 +10366,12 @@ func (c *Config) RemoveWebhookEndpoint(id string) {
 	delete(c.webhookEndpoints, id)
 }
 
+// ReplaceWebhookEndpoints swaps the whole in-memory store for the given rows. Config sync calls
+// it to catch up with the database, deletes included.
+func (c *Config) ReplaceWebhookEndpoints(endpoints []configstoreTables.TableWebhookEndpoint) {
+	c.replaceWebhookEndpoints(endpoints)
+}
+
 // replaceWebhookEndpoints swaps the whole in-memory store for the given rows.
 func (c *Config) replaceWebhookEndpoints(endpoints []configstoreTables.TableWebhookEndpoint) {
 	byID := make(map[string]*configstoreTables.TableWebhookEndpoint, len(endpoints))

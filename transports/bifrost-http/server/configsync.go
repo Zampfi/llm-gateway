@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/maximhq/bifrost/framework/configstore"
 	"github.com/maximhq/bifrost/framework/configstore/tables"
 	"github.com/maximhq/bifrost/framework/postgresconn"
+	"github.com/maximhq/bifrost/plugins/governance"
 	"github.com/maximhq/bifrost/transports/v2/bifrost-http/lib"
 	"gorm.io/gorm"
 )
@@ -46,6 +49,9 @@ const (
 	kindVirtualMCP      = "virtual_mcp"
 	kindRoutingRule     = "routing_rule"
 	kindWebhook         = "webhook_endpoint"
+	// kindFullReload tells peers to reload everything from the store. It is sent in place of a
+	// change whose own notification failed, so that change still reaches every pod.
+	kindFullReload = "full_reload"
 )
 
 // configChange is the NOTIFY payload.
@@ -64,6 +70,11 @@ type configSync struct {
 	origin  string
 	applied atomic.Int64 // highest config_version this pod has applied
 	applyMu sync.Mutex   // serialises per-entity applies and full reloads
+	// publishMu serialises publishes so unpublished is read and cleared by one publish at a time.
+	publishMu sync.Mutex
+	// unpublished is set when a committed change could not be announced; the next publish (or
+	// the reconcile tick) then asks peers for a full reload instead.
+	unpublished bool
 	// send bumps config_version and notifies in one transaction; replaced in tests.
 	send func(ctx context.Context, c configChange) (int64, error)
 }
@@ -140,16 +151,36 @@ func (cs *configSync) sendViaDB(ctx context.Context, c configChange) (int64, err
 }
 
 // publish runs after a local write has committed. A failure is logged, not returned: the write
-// already succeeded, and peers catch up through the periodic reconcile once the version moves.
+// already succeeded. The change is not resent as it was, because a late resend could undo a newer
+// change to the same entity; the next publish, or the reconcile tick, asks peers for a full
+// reload from the store instead, which is right whatever happened in between.
 func (cs *configSync) publish(ctx context.Context, kind, id string, deleted bool) {
+	cs.publishMu.Lock()
+	defer cs.publishMu.Unlock()
+	c := configChange{Kind: kind, ID: id, Deleted: deleted, Origin: cs.origin}
+	if cs.unpublished {
+		c = configChange{Kind: kindFullReload, Origin: cs.origin}
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	v, err := cs.send(ctx, configChange{Kind: kind, ID: id, Deleted: deleted, Origin: cs.origin})
+	v, err := cs.send(ctx, c)
 	if err != nil {
-		logger.Warn("config sync: publish %s/%s failed: %v", kind, id, err)
+		cs.unpublished = true
+		logger.Warn("config sync: publish %s/%s failed, peers will get a full reload: %v", c.Kind, c.ID, err)
 		return
 	}
+	cs.unpublished = false
 	cs.advance(v)
+}
+
+// retryUnpublished announces a change that could not be published, if there is one.
+func (cs *configSync) retryUnpublished(ctx context.Context) {
+	cs.publishMu.Lock()
+	pending := cs.unpublished
+	cs.publishMu.Unlock()
+	if pending {
+		cs.publish(ctx, kindFullReload, "", false)
+	}
 }
 
 // advance records version v as applied only when it directly follows the last applied one, so a
@@ -203,6 +234,10 @@ func (cs *configSync) handle(ctx context.Context, c configChange) {
 	if c.Version <= cs.applied.Load() {
 		return // covered by a reload that already ran
 	}
+	if c.Kind == kindFullReload {
+		cs.reconcile(ctx) // the version moved, so this reloads everything
+		return
+	}
 	if c.Version > cs.applied.Load()+1 {
 		cs.reconcile(ctx) // a notification was missed
 		if c.Version <= cs.applied.Load() {
@@ -229,6 +264,7 @@ func (cs *configSync) reconcileLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			cs.retryUnpublished(ctx)
 			cs.reconcile(ctx)
 		}
 	}
@@ -350,58 +386,96 @@ func (s *BifrostHTTPServer) applyPricingOverride(ctx context.Context, id string,
 	return s.DeletePricingOverride(ctx, id)
 }
 
-// reloadAllConfig re-applies every synced entity from the store. It is the catch-up path for a
-// pod that missed notifications. Entities deleted while the pod was away are only detected for
-// providers; governance rows deleted in that window linger until restart.
+// reloadAllConfig re-applies every synced entity from the store and drops what the store no
+// longer has. It is the catch-up path for a pod that missed notifications. A kind whose list
+// fails is left as it is, never emptied. Virtual MCP definitions deleted while the pod was away
+// stay cached until restart: the cache cannot list them.
 func (s *BifrostHTTPServer) reloadAllConfig(ctx context.Context) error {
 	store := s.Config.ConfigStore
 	var errs []error
-	try := func(kind, id string) {
-		if err := s.applyConfigChange(ctx, kind, id, false); err != nil {
+	apply := func(kind, id string, deleted bool) {
+		if err := s.applyConfigChange(ctx, kind, id, deleted); err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", kind, id, err))
 		}
 	}
-	try(kindModelCatalog, "")
+	apply(kindModelCatalog, "", false)
 	if providers, err := store.GetProvidersConfig(ctx); err != nil {
 		errs = append(errs, err)
 	} else {
 		for p := range providers {
-			try(kindProvider, string(p))
+			apply(kindProvider, string(p), false)
 		}
 		inMemory, _ := s.Config.GetAllProviders()
 		for _, p := range inMemory {
 			if _, ok := providers[p]; !ok {
-				if err := s.applyProvider(ctx, p, true); err != nil {
-					errs = append(errs, err)
-				}
+				apply(kindProvider, string(p), true)
 			}
 		}
 	}
+	gov := s.GetGovernanceData(ctx)
+	if gov == nil {
+		gov = &governance.GovernanceData{}
+	}
 	vks, err := store.GetVirtualKeys(ctx)
-	reloadEach(kindVirtualKey, vks, err, func(r tables.TableVirtualKey) string { return r.ID }, try, &errs)
+	syncKind(kindVirtualKey, vks, err, func(r tables.TableVirtualKey) string { return r.ID }, slices.Collect(maps.Keys(gov.VirtualKeys)), apply, &errs)
 	teams, err := store.GetTeams(ctx, "")
-	reloadEach(kindTeam, teams, err, func(r tables.TableTeam) string { return r.ID }, try, &errs)
+	syncKind(kindTeam, teams, err, func(r tables.TableTeam) string { return r.ID }, slices.Collect(maps.Keys(gov.Teams)), apply, &errs)
 	customers, err := store.GetCustomers(ctx)
-	reloadEach(kindCustomer, customers, err, func(r tables.TableCustomer) string { return r.ID }, try, &errs)
+	syncKind(kindCustomer, customers, err, func(r tables.TableCustomer) string { return r.ID }, slices.Collect(maps.Keys(gov.Customers)), apply, &errs)
 	mcs, err := store.GetModelConfigs(ctx)
-	reloadEach(kindModelConfig, mcs, err, func(r tables.TableModelConfig) string { return r.ID }, try, &errs)
-	overrides, err := store.GetPricingOverrides(ctx, configstore.PricingOverrideFilters{})
-	reloadEach(kindPricingOverride, overrides, err, func(r tables.TablePricingOverride) string { return r.ID }, try, &errs)
-	vmcps, err := store.GetVirtualMCPs(ctx)
-	reloadEach(kindVirtualMCP, vmcps, err, func(r tables.TableVirtualMCP) string { return strconv.FormatUint(uint64(r.ID), 10) }, try, &errs)
+	syncKind(kindModelConfig, mcs, err, func(r tables.TableModelConfig) string { return r.ID }, rowIDs(gov.ModelConfigs, func(r *tables.TableModelConfig) string { return r.ID }), apply, &errs)
 	rules, err := store.GetRoutingRules(ctx)
-	reloadEach(kindRoutingRule, rules, err, func(r tables.TableRoutingRule) string { return r.ID }, try, &errs)
-	hooks, err := store.GetWebhookEndpoints(ctx)
-	reloadEach(kindWebhook, hooks, err, func(r tables.TableWebhookEndpoint) string { return r.ID }, try, &errs)
+	syncKind(kindRoutingRule, rules, err, func(r tables.TableRoutingRule) string { return r.ID }, s.cachedRoutingRuleIDs(ctx), apply, &errs)
+	vmcps, err := store.GetVirtualMCPs(ctx)
+	syncKind(kindVirtualMCP, vmcps, err, func(r tables.TableVirtualMCP) string { return strconv.FormatUint(uint64(r.ID), 10) }, nil, apply, &errs)
+	// Pricing overrides and webhook endpoints are replaced as whole sets, which drops deleted rows too.
+	if overrides, err := store.GetPricingOverrides(ctx, configstore.PricingOverrideFilters{}); err != nil {
+		errs = append(errs, fmt.Errorf("list %s: %w", kindPricingOverride, err))
+	} else if s.Config.ModelCatalog != nil {
+		if err := s.Config.ModelCatalog.SetPricingOverrides(overrides); err != nil {
+			errs = append(errs, fmt.Errorf("set %s: %w", kindPricingOverride, err))
+		}
+	}
+	if hooks, err := store.GetWebhookEndpoints(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("list %s: %w", kindWebhook, err))
+	} else {
+		s.Config.ReplaceWebhookEndpoints(hooks)
+	}
 	return errors.Join(errs...)
 }
 
-func reloadEach[T any](kind string, rows []T, listErr error, id func(T) string, try func(kind, id string), errs *[]error) {
+// cachedRoutingRuleIDs lists the routing rules this pod holds in memory, or none without the plugin.
+func (s *BifrostHTTPServer) cachedRoutingRuleIDs(ctx context.Context) []string {
+	routingPlugin, err := s.getRoutingPlugin()
+	if err != nil {
+		return nil
+	}
+	return rowIDs(routingPlugin.GetRuleStore().GetAllRules(ctx), func(r *tables.TableRoutingRule) string { return r.ID })
+}
+
+// syncKind re-applies every stored row of one kind, then removes the ids held in memory that the
+// store no longer lists. Nothing is removed when the list failed.
+func syncKind[T any](kind string, stored []T, listErr error, idOf func(T) string, inMemory []string, apply func(kind, id string, deleted bool), errs *[]error) {
 	if listErr != nil {
 		*errs = append(*errs, fmt.Errorf("list %s: %w", kind, listErr))
 		return
 	}
-	for _, r := range rows {
-		try(kind, id(r))
+	storedIDs := make(map[string]struct{}, len(stored))
+	for _, r := range stored {
+		storedIDs[idOf(r)] = struct{}{}
+		apply(kind, idOf(r), false)
 	}
+	for _, id := range inMemory {
+		if _, ok := storedIDs[id]; !ok {
+			apply(kind, id, true)
+		}
+	}
+}
+
+func rowIDs[T any](rows []T, idOf func(T) string) []string {
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, idOf(r))
+	}
+	return ids
 }
