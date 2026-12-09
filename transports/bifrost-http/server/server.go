@@ -3794,7 +3794,15 @@ func (s *BifrostHTTPServer) Bootstrap(ctx context.Context) error {
 	}
 
 	// Register routes
-	err = s.RegisterAPIRoutes(s.Ctx, s, apiMiddlewares...)
+	var callbacks ServerCallbacks = s
+	if cs := newConfigSync(s); cs != nil {
+		if err := cs.start(s.Ctx); err != nil {
+			logger.Error("config sync disabled: %v", err)
+		} else {
+			callbacks = syncedCallbacks{ServerCallbacks: s, cs: cs}
+		}
+	}
+	err = s.RegisterAPIRoutes(s.Ctx, callbacks, apiMiddlewares...)
 	if err != nil {
 		s.CloseAgentGateway()
 		if s.WSTicketStore != nil {

@@ -9596,6 +9596,27 @@ func (c *Config) RemoveProviderKey(ctx context.Context, provider schemas.ModelPr
 	return nil
 }
 
+// ApplyProviderFromStore loads a provider and its keys from the config store into memory and the
+// live client without writing to the DB. It is how a pod mirrors a provider edit made on another
+// pod. It returns ErrNotFound when the store no longer has the provider.
+func (c *Config) ApplyProviderFromStore(ctx context.Context, provider schemas.ModelProvider) error {
+	stored, err := c.ConfigStore.GetProviderConfig(ctx, provider)
+	if errors.Is(err, configstore.ErrNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	skipDB := context.WithValue(ctx, schemas.BifrostContextKeySkipDBUpdate, true)
+	if _, err := c.GetProviderConfigRaw(provider); errors.Is(err, ErrNotFound) {
+		if err := c.AddProvider(skipDB, provider, *stored); err != nil {
+			return err
+		}
+		return c.client.UpdateProvider(provider)
+	}
+	return c.UpdateProviderConfig(skipDB, provider, *stored)
+}
+
 // RemoveProvider removes a provider configuration from memory.
 func (c *Config) RemoveProvider(ctx context.Context, provider schemas.ModelProvider) error {
 	c.Mu.Lock()
