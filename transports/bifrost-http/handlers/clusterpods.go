@@ -154,7 +154,9 @@ func (h *ClusterPodsHandler) assembleResponse(ctx context.Context) *clusterPodsR
 			response.Reason = "cannot build Kubernetes API client: " + err.Error()
 			return response
 		}
-		client.httpClient = httpClient
+		// Kept for later refreshes (getPods holds cacheMu here): a new Transport per refresh
+		// would leave its keep-alive connection to the API server open forever.
+		h.httpClient, client.httpClient = httpClient, httpClient
 	}
 
 	var podList kubePodList
@@ -191,8 +193,11 @@ func newServiceAccountHTTPClient(caPath string) (*http.Client, error) {
 		return nil, fmt.Errorf("no certificates in %s", caPath)
 	}
 	return &http.Client{
-		Timeout:   clusterRequestTimeout,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
+		Timeout: clusterRequestTimeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+			IdleConnTimeout: 90 * time.Second,
+		},
 	}, nil
 }
 

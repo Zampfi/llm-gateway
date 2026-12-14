@@ -1,12 +1,21 @@
 package handlers
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/valyala/fasthttp"
 )
@@ -187,5 +196,58 @@ func TestClusterPodsResponseIsCached(t *testing.T) {
 	fetchClusterPods(t, handler)
 	if requests != afterFirst || afterFirst == 0 {
 		t.Errorf("second call hit the API (%d -> %d requests)", afterFirst, requests)
+	}
+}
+
+// The production path: HTTPS to the API server, trusted through the service-account ca.crt,
+// with one client kept across refreshes rather than a new connection pool each time.
+func TestClusterPodsOverServiceAccountTLS(t *testing.T) {
+	plainAPI := newFakeKubernetesAPI(t, http.StatusOK)
+	tlsAPI := httptest.NewTLSServer(plainAPI.Config.Handler)
+	t.Cleanup(tlsAPI.Close)
+	handler := newClusterHandlerForTest(t, tlsAPI.URL, true)
+	handler.httpClient = nil
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsAPI.Certificate().Raw})
+	if err := os.WriteFile(filepath.Join(handler.serviceAccountDir, "ca.crt"), caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	first := handler.assembleResponse(context.Background())
+	if !first.Available || len(first.Pods) != 2 {
+		t.Fatalf("over TLS: available=%v reason=%q pods=%d", first.Available, first.Reason, len(first.Pods))
+	}
+	kept := handler.httpClient
+	if kept == nil {
+		t.Fatal("client was not kept for later refreshes")
+	}
+	handler.assembleResponse(context.Background())
+	if handler.httpClient != kept {
+		t.Error("second refresh built a new client")
+	}
+}
+
+func TestClusterPodsRejectsUntrustedAPIServer(t *testing.T) {
+	tlsAPI := httptest.NewTLSServer(newFakeKubernetesAPI(t, http.StatusOK).Config.Handler)
+	t.Cleanup(tlsAPI.Close)
+	handler := newClusterHandlerForTest(t, tlsAPI.URL, true)
+	handler.httpClient = nil
+	// every httptest TLS server shares one built-in certificate, so make an unrelated CA
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "unrelated-ca"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	if err := os.WriteFile(filepath.Join(handler.serviceAccountDir, "ca.crt"), wrongCA, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if response := handler.assembleResponse(context.Background()); response.Available {
+		t.Error("trusted an API server whose certificate is not signed by ca.crt")
 	}
 }
