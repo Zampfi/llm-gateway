@@ -5,6 +5,7 @@ export { baseApi, clearAuthStorage, getErrorCode, getErrorMessage, setAuthToken 
 export * from "./agentLogsApi";
 export * from "./agentsApi";
 export * from "./brandingApi";
+export * from "./clusterApi";
 export * from "./configApi";
 export * from "./featureFlagsApi";
 export * from "./devApi";

@@ -1598,5 +1598,41 @@
 		"retry": "重试",
 		"externalClientUrl": "外部客户端 URL",
 		"externalClientUrlHelp": "Bifrost 面向 Claude Code 和 Codex 市场的公共基础 URL。留空则禁用市场服务和注册，但仍可进行技能管理和下载。支持环境变量和 vault 引用。 若部署在 URL 前缀（server.base_path）之下，请包含该前缀，例如 https://host/bifrost。"
+	},
+	"clusterOverview": {
+		"loadFailed": "Could not load cluster pods",
+		"unavailableTitle": "Cluster overview unavailable",
+		"noPods": "No gateway pods found in namespace {{namespace}}.",
+		"sectionErrors": {
+			"metrics": "Live CPU and memory unavailable",
+			"nodes": "Node details unavailable",
+			"autoscaler": "Autoscaler details unavailable"
+		},
+		"autoscaler": {
+			"title": "Autoscaler {{name}}",
+			"replicas": "Replicas: {{current}} current, {{desired}} desired (min {{min}}, max {{max}})",
+			"cpu": "CPU: {{current}}% now, {{target}}% target"
+		},
+		"nodes": {
+			"title": "Nodes",
+			"name": "Name",
+			"instanceType": "Instance type",
+			"capacityType": "Capacity",
+			"zone": "Zone",
+			"allocatable": "Allocatable CPU / memory"
+		},
+		"pods": {
+			"title": "Pods",
+			"name": "Name",
+			"node": "Node",
+			"status": "Status",
+			"age": "Age",
+			"restarts": "Restarts",
+			"cpu": "CPU",
+			"memory": "Memory",
+			"notReady": "not ready",
+			"cpuDetail": "{{used}} used, request {{request}}, limit {{limit}}",
+			"memoryDetail": "{{used}} used, limit {{limit}}"
+		}
 	}
 }

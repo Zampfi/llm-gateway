@@ -1627,5 +1627,41 @@
 		"retry": "다시 시도",
 		"externalClientUrl": "외부 클라이언트 URL",
 		"externalClientUrlHelp": "Claude Code 및 Codex 마켓플레이스에 사용되는 Bifrost의 공개 기본 URL이에요. 비워 두면 마켓플레이스 제공과 등록이 비활성화돼요. 스킬 관리와 다운로드는 계속 사용할 수 있어요. 환경 변수와 Vault 참조를 지원해요. URL 접두사(server.base_path) 뒤에서 실행되는 경우 https://host/bifrost처럼 접두사를 포함하세요."
+	},
+	"clusterOverview": {
+		"loadFailed": "Could not load cluster pods",
+		"unavailableTitle": "Cluster overview unavailable",
+		"noPods": "No gateway pods found in namespace {{namespace}}.",
+		"sectionErrors": {
+			"metrics": "Live CPU and memory unavailable",
+			"nodes": "Node details unavailable",
+			"autoscaler": "Autoscaler details unavailable"
+		},
+		"autoscaler": {
+			"title": "Autoscaler {{name}}",
+			"replicas": "Replicas: {{current}} current, {{desired}} desired (min {{min}}, max {{max}})",
+			"cpu": "CPU: {{current}}% now, {{target}}% target"
+		},
+		"nodes": {
+			"title": "Nodes",
+			"name": "Name",
+			"instanceType": "Instance type",
+			"capacityType": "Capacity",
+			"zone": "Zone",
+			"allocatable": "Allocatable CPU / memory"
+		},
+		"pods": {
+			"title": "Pods",
+			"name": "Name",
+			"node": "Node",
+			"status": "Status",
+			"age": "Age",
+			"restarts": "Restarts",
+			"cpu": "CPU",
+			"memory": "Memory",
+			"notReady": "not ready",
+			"cpuDetail": "{{used}} used, request {{request}}, limit {{limit}}",
+			"memoryDetail": "{{used}} used, limit {{limit}}"
+		}
 	}
 }

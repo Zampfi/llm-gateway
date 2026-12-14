@@ -1608,5 +1608,41 @@
 		"retry": "Reintentar",
 		"externalClientUrl": "URL externa del cliente",
 		"externalClientUrlHelp": "URL base pública de Bifrost para los marketplaces de Claude Code y Codex. Déjala en blanco para deshabilitar la publicación y el registro del marketplace. La administración y las descargas de skills siguen disponibles. Admite referencias a variables de entorno y a vault. Detrás de un prefijo de URL (server.base_path), incluye el prefijo, por ejemplo https://host/bifrost."
+	},
+	"clusterOverview": {
+		"loadFailed": "Could not load cluster pods",
+		"unavailableTitle": "Cluster overview unavailable",
+		"noPods": "No gateway pods found in namespace {{namespace}}.",
+		"sectionErrors": {
+			"metrics": "Live CPU and memory unavailable",
+			"nodes": "Node details unavailable",
+			"autoscaler": "Autoscaler details unavailable"
+		},
+		"autoscaler": {
+			"title": "Autoscaler {{name}}",
+			"replicas": "Replicas: {{current}} current, {{desired}} desired (min {{min}}, max {{max}})",
+			"cpu": "CPU: {{current}}% now, {{target}}% target"
+		},
+		"nodes": {
+			"title": "Nodes",
+			"name": "Name",
+			"instanceType": "Instance type",
+			"capacityType": "Capacity",
+			"zone": "Zone",
+			"allocatable": "Allocatable CPU / memory"
+		},
+		"pods": {
+			"title": "Pods",
+			"name": "Name",
+			"node": "Node",
+			"status": "Status",
+			"age": "Age",
+			"restarts": "Restarts",
+			"cpu": "CPU",
+			"memory": "Memory",
+			"notReady": "not ready",
+			"cpuDetail": "{{used}} used, request {{request}}, limit {{limit}}",
+			"memoryDetail": "{{used}} used, limit {{limit}}"
+		}
 	}
 }
